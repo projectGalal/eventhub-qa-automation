@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
-const USER_EMAIL    = process.env.TEST_USER_EMAIL    ?? 'rahulshetty1@gmail.com';
-const USER_PASSWORD = process.env.TEST_USER_PASSWORD ?? 'Magiclife1!';
+const USER_EMAIL    = process.env.TEST_USER_EMAIL    || 'rahulshetty1@gmail.com';
+const USER_PASSWORD = process.env.TEST_USER_PASSWORD || 'Magiclife1!';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
