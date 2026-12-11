@@ -1,43 +1,28 @@
----
-name: eventhub-domain
-description: EventHub application domain knowledge — business rules, API endpoints, data models, user flows, UI selectors, and error scenarios. Use when writing tests, reviewing code, creating scenarios, or answering questions about how EventHub works.
-user-invocable: false
----
-
 # EventHub Domain Knowledge
 
+> **Application under test:** https://eventhub.rahulshettyacademy.com
+> EventHub is a practice ticket-booking app by Rahul Shetty Academy. Its source code is **not** part of this repo. These notes describe how the hosted app behaves and are used by the test-scenario agents and skills. Items marked **(verify)** have not been confirmed on the live site.
+
 ## Overview
-EventHub is a full-stack event ticket booking platform. Users browse events, book tickets, and manage bookings. Each user operates in an isolated sandbox with limits on events and bookings.
+EventHub is an event ticket booking platform. Users browse events, book tickets and manage bookings. Each user works in an isolated sandbox with limits on events and bookings.
 
-## Tech Stack
-- **Frontend**: Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, React Query v5
-- **Backend**: Express.js 4.21, Prisma ORM 5.22, MySQL 8+
-- **Auth**: JWT (7-day expiry), bcryptjs password hashing
-- **Testing**: Playwright (E2E), Chromium only
-- **API Docs**: Swagger UI at `/api/docs`
+## Tech Stack (as reported for the app)
+- **Frontend:** Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, React Query v5
+- **Backend:** Express.js, Prisma ORM, MySQL
+- **Auth:** JWT (7-day expiry), bcrypt password hashing
+- **API docs:** Swagger UI at `/api/docs` **(verify)**
 
-## Architecture
-```
-frontend/ (Next.js 14)           backend/ (Express.js)
-├── app/                         ├── src/
-│   ├── page.tsx (Home)          │   ├── routes/       (HTTP layer)
-│   ├── login/                   │   ├── controllers/  (Request handling)
-│   ├── register/                │   ├── services/     (Business logic)
-│   ├── events/                  │   ├── repositories/ (Data access)
-│   │   ├── page.tsx (List)      │   ├── validators/   (Input validation)
-│   │   └── [id]/page.tsx        │   ├── middleware/    (Auth, errors)
-│   ├── bookings/                │   └── utils/        (Error classes)
-│   │   ├── page.tsx (List)      ├── prisma/
-│   │   └── [id]/page.tsx        │   ├── schema.prisma
-│   └── admin/                   │   └── seed.js
-│       ├── events/page.tsx      └── app.js
-│       └── bookings/page.tsx
-├── components/
-├── lib/
-│   ├── api/ (client, endpoints)
-│   └── hooks/ (useAuth, useEvents, useBookings)
-└── types/
-```
+## Main Pages
+| Route | Purpose |
+|---|---|
+| `/` | Home |
+| `/login`, `/register` | Authentication |
+| `/events` | Event list, search and filters |
+| `/events/:id` | Event detail and booking form |
+| `/bookings` | My bookings list |
+| `/bookings/:id` | Booking detail, refund check, cancel |
+| `/admin/events` | Create, edit and delete own events |
+| `/admin/bookings` | View all bookings |
 
 ## Data Models
 
@@ -46,9 +31,7 @@ frontend/ (Next.js 14)           backend/ (Express.js)
 |---|---|---|
 | id | Int (PK) | Auto-increment |
 | email | String | Unique |
-| password | String | bcrypt hashed |
-| events | Event[] | User's created events |
-| bookings | Booking[] | User's bookings |
+| password | String | Hashed |
 
 ### Event
 | Field | Type | Notes |
@@ -56,10 +39,10 @@ frontend/ (Next.js 14)           backend/ (Express.js)
 | id | Int (PK) | Auto-increment |
 | title | String | Required |
 | description | Text | Optional |
-| category | String | Conference/Concert/Sports/Workshop/Festival |
+| category | String | Conference / Concert / Sports / Workshop / Festival |
 | venue | String | Required |
-| city | String | Bangalore/Mumbai/Hyderabad/Delhi/Chennai |
-| eventDate | DateTime | Must be future date |
+| city | String | Bangalore / Mumbai / Hyderabad / Delhi / Chennai |
+| eventDate | DateTime | Must be a future date |
 | price | Decimal | Per ticket, >= 0 |
 | totalSeats | Int | >= 1 |
 | availableSeats | Int | Dynamic for user events |
@@ -70,200 +53,143 @@ frontend/ (Next.js 14)           backend/ (Express.js)
 | Field | Type | Notes |
 |---|---|---|
 | id | Int (PK) | Auto-increment |
-| eventId | Int (FK) | Cascade delete with Event |
-| userId | Int (FK) | Cascade delete with User |
-| customerName | String | Min 2 chars |
+| eventId | Int (FK) | Cascade delete with event |
+| userId | Int (FK) | Cascade delete with user |
+| customerName | String | Min 2 characters |
 | customerEmail | String | Valid email format |
 | customerPhone | String | Min 10 digits |
-| quantity | Int | 1-10 tickets |
+| quantity | Int | 1 to 10 tickets |
 | totalPrice | Decimal | price x quantity |
 | status | String | Always "confirmed" |
-| bookingRef | String | Unique, format: `[FIRST_LETTER]-[6_RANDOM]` |
+| bookingRef | String | Unique, format `[FIRST_LETTER]-[6_RANDOM]` |
 
-## Detailed Knowledge (Sub-Files)
+## Business Rules
 
-Load these based on what the current task needs:
+### 1. User journey
+- User registers or logs in, browses events, selects an event and books tickets.
+- On booking, the seat count drops immediately and a booking reference is generated.
+- The first character of the booking reference MUST match the first letter of the event title (event "Tech Summit" gives a reference starting with `T`).
+- After booking, the user can open "View My Bookings" or "View Details".
+- The user can cancel a single booking or use "Clear all bookings".
+- Users can also create events from the Admin UI or via the API.
 
-- **Business rules & validation logic** → read `./business-rules.md`
-- **API endpoints & error codes** → read `./api-reference.md`
-- **UI selectors for test automation** → read `./ui-selectors.md`
-- **User flows, test scenarios & test data** → read `./user-flows.md`
+### 2. User sandbox isolation
+- Each user sees only their own dynamic events and bookings.
+- Static (seeded) events are shared by all users.
+- Accessing another user's booking returns 403 ("Access Denied").
+- Deleting a user cascades to their events and bookings.
 
+### 3. Event limits (FIFO pruning)
+- Max **6 user-created events** per account.
+- When the limit is reached, the OLDEST event is deleted automatically.
+- Static events do not count toward the limit and cannot be edited or deleted.
 
+### 4. Booking limits (FIFO pruning)
+- Max **9 bookings** per user.
+- When the limit is reached, the OLDEST booking is deleted automatically.
+- Cancelling a booking frees its seats immediately.
+- "Clear all bookings" removes every booking in one action.
 
----
-# EventHub Business Rules
+### 5. Pagination
+- **Open question (verify):** the source notes say both "9 events at a time" and "12 events per page" for the events list. Check the live site and keep one value here.
+- The bookings page shows a maximum of 9 bookings.
 
-## 1. User Journey
-- User signs up or signs in -> browses events -> selects an event -> books tickets
-- On booking: seat count reduces immediately, booking reference is generated
-- Booking reference first character MUST match the event title's first character (e.g., Event "Tech Summit" -> Ref starts with "T")
-- After booking, user can view bookings via "View My Bookings" link or "View Details"
-- User can cancel (delete) individual bookings or "Clear All Bookings" in one action
-- Users can also create events from the Admin UI or via API
+### 6. Sandbox warning banners
+- Events page: a banner warns about sandbox limits ("sandbox holds up to 6 events and 9 bookings") when the user is close to or over 6 events.
+- Bookings page: a similar banner appears near the booking limit.
+- Banners are hidden when counts are low (for example, fewer than 5 events).
 
-## 2. User Sandbox Isolation
-- Each user only sees their own dynamic events and bookings
-- Static events (seeded) are shared across all users
-- Cross-user access to bookings returns 403 Forbidden ("Access Denied")
-- Deleting a user cascades to their events and bookings
+### 7. Seat availability
+- Static events: `availableSeats` is a fixed database field.
+- User-created events: `totalSeats - sum(user's booking quantities for that event)`.
+- The same user can book the same event multiple times.
 
-## 3. Event Limits (FIFO Pruning)
-- Max **6 user-created events** per account
-- When limit reached, the OLDEST event is automatically deleted (FIFO replacement)
-- Static events are not counted toward this limit
-- Static events cannot be edited or deleted
-- Events page shows max 9 events at a time with pagination
+### 8. Booking reference format
+- Pattern: `[FIRST_LETTER]-[6_RANDOM_ALPHANUMERIC]`, with the first letter in uppercase from the event title.
+- Example: "Tech Summit" gives `T-A3B2C1`.
+- Unique per booking (collision retry).
 
-## 4. Booking Limits (FIFO Pruning)
-- Max **9 bookings** per user
-- When limit reached, the OLDEST booking is automatically deleted (FIFO replacement)
-- Bookings page shows max 9 bookings at a time
-- Booking deletion (cancellation) immediately frees seats
-- "Clear All Bookings" button removes all bookings in one go
+### 9. Refund eligibility (client-side logic)
+- Quantity = 1: eligible, message "Single-ticket bookings qualify for a full refund".
+- Quantity > 1: not eligible, message "Group bookings (N tickets) are non-refundable".
+- A 4-second spinner is shown before the result.
+- Frontend only, with no backend API. Available through "Check Refund Eligibility" on the booking detail page.
 
-## 5. Sandbox Warning Banners
-- **Events page**: Banner appears when user has close to or more than 6 events displayed, warning about sandbox limits ("sandbox holds up to 6 events and 9 bookings")
-- **Bookings page**: Conditional banner also appears giving heads-up about booking limits
-- Banners are hidden when counts are low (e.g., fewer than 5 events)
+### 10. Price calculation
+- `totalPrice = event.price x quantity` (price is per ticket).
 
-## 6. Per-User Seat Availability
-- For static events: `availableSeats` is a fixed DB field
-- For dynamic (user-created) events: computed as `totalSeats - sum(user's booking quantities for that event)`
-- This allows the same user to book the same event multiple times for testing
-- Seat count reduces immediately on booking confirmation
+## User Flows
 
-## 7. Booking Reference Format
-- Pattern: `[FIRST_LETTER]-[6_RANDOM_ALPHANUMERIC]`
-- **First letter comes from the event title (uppercase)** - this is a key business rule to validate
-- Example: Event "Tech Summit" -> Ref: `T-A3B2C1`
-- Guaranteed unique via collision retry
+1. **Register and login:** `/register` with a unique email and a password of at least 6 characters, which issues a token and redirects home. Or `/login` with existing credentials.
+2. **Browse and filter:** `/events`, search by title, description or venue, filter by category and city, paginate, click "Book Now".
+3. **Book an event:** event card to `/events/:id`, check the details, choose quantity (1 to 10), fill name, email and phone, click "Confirm Booking", then read the reference on the confirmation card and go to "View My Bookings".
+4. **Manage bookings:** `/bookings` to "View Details" at `/bookings/:id`, check refund eligibility, cancel, or "Clear all bookings".
+5. **Admin events:** `/admin/events`, fill the creation form, see the "Event created!" toast, edit or delete events (deleting cascades to bookings).
+6. **Cross-user security:** user A creates a booking and notes its ID, then user B logs in and opens `/bookings/:A_booking_id` and sees "Access Denied".
 
-## 8. Refund Eligibility (Client-Side Logic)
-- **Single ticket bookings (quantity = 1) -> Eligible for refund** with message "Single-ticket bookings qualify for a full refund"
-- **Multi-ticket bookings (quantity > 1) -> NOT eligible for refund** with message "Group bookings (N tickets) are non-refundable"
-- Displays a **4-second spinner** animation before revealing the result
-- This is frontend-only logic (no backend API for refund)
-- Accessible via "Check Refund Eligibility" button on booking detail page
+## API Reference
 
-## 9. Price Calculation
-- `totalPrice = event.price x quantity`
-- Price is per-ticket in the Event model
+### Authentication (no token required)
+| Method | Endpoint | Body | Response |
+|---|---|---|---|
+| POST | /api/auth/register | { email, password } | { token, user } |
+| POST | /api/auth/login | { email, password } | { token, user } |
+| GET | /api/auth/me | - | { user } |
 
+### Events (Bearer token required)
+| Method | Endpoint | Query / Body | Response |
+|---|---|---|---|
+| GET | /api/events | ?search, category, city, page, limit | { data, pagination } |
+| GET | /api/events/:id | - | { data } |
+| POST | /api/events | CreateEventInput | { data } |
+| PUT | /api/events/:id | UpdateEventInput | { data } |
+| DELETE | /api/events/:id | - | { message } |
 
+### Bookings (Bearer token required)
+| Method | Endpoint | Query / Body | Response |
+|---|---|---|---|
+| GET | /api/bookings | ?eventId, status, page, limit | { data, pagination } |
+| GET | /api/bookings/:id | - | { data } |
+| GET | /api/bookings/ref/:ref | - | { data } |
+| POST | /api/bookings | CreateBookingInput | { data } |
+| DELETE | /api/bookings | - | Clears all of the user's bookings |
+| DELETE | /api/bookings/:id | - | Cancels one booking |
 
+### Error scenarios
+| Scenario | HTTP code | Message |
+|---|---|---|
+| Invalid login credentials | 401 | Invalid credentials |
+| Duplicate email on register | 409 | Email already registered |
+| Missing auth token | 401 | Unauthorized |
+| Cross-user booking access | 403 | Forbidden / Access Denied |
+| Edit a static event | 403 | Cannot modify static events |
+| Insufficient seats | 400 | Insufficient seats available |
+| Event date in the past | 400 | Event date must be in the future |
+| Missing required fields | 400 | Validation error details |
 
-----
-
-# EventHub User Flows & Test Data
-
-## Flow 1: Registration & Login
-1. Navigate to /register
-2. Enter email (must be unique) and password (min 6 chars)
-3. Submit -> JWT issued -> redirected to home
-4. Or: Navigate to /login -> enter credentials -> JWT issued -> home
-
-## Flow 2: Browse & Filter Events
-1. Login -> navigate to /events
-2. Use search bar (searches title, description, venue)
-3. Filter by category dropdown (Conference, Concert, etc.)
-4. Filter by city dropdown (Bangalore, Mumbai, etc.)
-5. Paginate (12 events per page)
-6. Click "Book Now" on any event card
-
-## Flow 3: Book an Event
-1. From event card -> click "Book Now" -> navigate to /events/:id
-2. See event details (title, date, venue, price, available seats)
-3. Select quantity (1-10) using +/- buttons
-4. Fill customer form: name, email, phone
-5. Click "Confirm Booking"
-6. See confirmation card with booking reference
-7. Navigate to "View My Bookings" or "Browse Events"
-
-## Flow 4: Manage Bookings
-1. Navigate to /bookings
-2. See list of all bookings with details
-3. Click "View Details" -> /bookings/:id
-4. See full booking info + event details
-5. Check refund eligibility (spinner + result)
-6. Cancel booking (delete)
-7. Or: "Clear all bookings" from bookings list
-
-## Flow 5: Admin - Manage Events
-1. Navigate to /admin/events
-2. Fill event creation form (title, category, city, venue, date, price, seats)
-3. Submit -> "Event created!" toast
-4. See list of user-created events
-5. Edit existing events (update form)
-6. Delete events (with cascade to bookings)
-
-## Flow 6: Cross-User Security
-1. User A creates a booking
-2. User A captures booking ID
-3. Switch to User B (clear localStorage, re-login)
-4. User B navigates to /bookings/:userA_booking_id
-5. Sees "Access Denied" message
-
----
+## UI Selectors (confirmed by the passing Playwright suite)
+| Element | Locator |
+|---|---|
+| Email field (login) | `getByPlaceholder('you@email.com')` |
+| Password field | `getByLabel('Password')` |
+| Login button | `#login-btn` |
+| Event card / Book Now | `getByTestId('event-card')` / `getByTestId('book-now-btn')` |
+| Full name | `getByLabel('Full Name')` |
+| Customer email | `#customer-email` |
+| Phone | `getByPlaceholder('+91 98765 43210')` |
+| Confirm booking | `.confirm-booking-btn` |
+| Booking reference | `.booking-ref` |
+| Booking card | `getByTestId('booking-card')` |
+| Refund check button | `#check-refund-btn` |
+| Cancel confirmation | `#confirm-dialog-yes` |
+| Empty state text | "No bookings yet" |
+| Cancel toast | "Booking cancelled successfully" |
 
 ## Test Data
 
-### Seeded Data (10 Static Events)
-Run `npm run seed` to insert:
-- Tech Conference Bangalore (Conference, 500 seats, $1499)
-- Bollywood Night Mumbai (Concert, 1000 seats, $999)
-- IPL Cricket Finals (Sports, 40000 seats, $2499)
-- Digital Marketing Workshop (Workshop, 100 seats, $299)
-- Holi Festival Delhi (Festival, 5000 seats, $199)
-- AI Summit Hyderabad (Conference, 300 seats, $1999)
-- Classical Music Evening (Concert, 200 seats, $799)
-- Marathon Chennai (Sports, 10000 seats, $49)
-- Photography Workshop (Workshop, 50 seats, $399)
-- Food Festival Bangalore (Festival, 2000 seats, $149)
+### Seeded static events (10)
+Tech Conference Bangalore (Conference, 500 seats, 1499), Bollywood Night Mumbai (Concert, 1000, 999), IPL Cricket Finals (Sports, 40000, 2499), Digital Marketing Workshop (Workshop, 100, 299), Holi Festival Delhi (Festival, 5000, 199), AI Summit Hyderabad (Conference, 300, 1999), Classical Music Evening (Concert, 200, 799), Marathon Chennai (Sports, 10000, 49), Photography Workshop (Workshop, 50, 399), Food Festival Bangalore (Festival, 2000, 149).
+The live site also showed other events (for example "Dilli Diwali Mela"), so this list may be outdated **(verify)**.
 
-### Test Accounts
-| Account    | Email                    | Password    |
-|------------|--------------------------|-------------|
-| Gmail User | rahulshetty1@gmail.com   | Magiclife1! |
-| Yahoo User | rahulshetty1@yahoo.com   | Magiclife1! |
-
---
-# EventHub API Reference
-
-## Authentication (No Auth Required)
-| Method | Endpoint          | Body                    | Response                          |
-|--------|-------------------|-------------------------|-----------------------------------|
-| POST   | /api/auth/register| { email, password }     | { token, user: { id, email } }    |
-| POST   | /api/auth/login   | { email, password }     | { token, user: { id, email } }    |
-| GET    | /api/auth/me      | -                       | { user: { userId, email } }       |
-
-## Events (Bearer Token Required)
-| Method | Endpoint        | Query/Body                         | Response                     |
-|--------|-----------------|------------------------------------|------------------------------|
-| GET    | /api/events     | ?search, category, city, page, limit | { data: Event[], pagination }|
-| GET    | /api/events/:id | -                                  | { data: Event }              |
-| POST   | /api/events     | CreateEventInput                   | { data: Event }              |
-| PUT    | /api/events/:id | UpdateEventInput                   | { data: Event }              |
-| DELETE | /api/events/:id | -                                  | { message }                  |
-
-## Bookings (Bearer Token Required)
-| Method | Endpoint              | Query/Body                    | Response                      |
-|--------|-----------------------|-------------------------------|-------------------------------|
-| GET    | /api/bookings         | ?eventId, status, page, limit | { data: Booking[], pagination}|
-| GET    | /api/bookings/:id     | -                             | { data: Booking }             |
-| GET    | /api/bookings/ref/:ref| -                             | { data: Booking }             |
-| POST   | /api/bookings         | CreateBookingInput            | { data: Booking }             |
-| DELETE | /api/bookings         | -                             | Clear all user bookings       |
-| DELETE | /api/bookings/:id     | -                             | Cancel single booking         |
-
-## Error Scenarios
-| Scenario                  | HTTP Code | Message                              |
-|---------------------------|-----------|--------------------------------------|
-| Invalid login credentials | 401       | Invalid credentials                  |
-| Duplicate email register  | 409       | Email already registered             |
-| Missing auth token        | 401       | Unauthorized                         |
-| Cross-user booking access | 403       | Forbidden / Access Denied            |
-| Edit static event         | 403       | Cannot modify static events          |
-| Insufficient seats        | 400       | Insufficient seats available         |
-| Invalid event date (past) | 400       | Event date must be in the future     |
-| Missing required fields   | 400       | Validation error details             |
+### Test accounts
+Credentials are not stored in this repo. Tests read `rahulshetty1@gmail.com` and `Magiclife1!` from the environment (GitHub Actions secrets in CI).
